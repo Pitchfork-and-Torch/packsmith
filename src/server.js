@@ -1,9 +1,11 @@
+#!/usr/bin/env node
 'use strict';
 // Packsmith MCP server: zero-dependency stdio JSON-RPC 2.0 (MCP subset). Node built-ins only.
 const core = require('./core.js');
+const pkg = require('../package.json');
 
 const TOOLS = [
-  { name: 'install_pack', description: 'Fetch a skill pack JSON from url, verify sha256, validate, and write each skill to the workflows dir. Never executes pack content.',
+  { name: 'install_pack', description: 'Fetch a skill pack JSON from url, verify sha256, validate, and write each skill to the workflows dir. Never executes pack content. If an existing skill differs and overwrite is false, nothing is written and the manifest stays unchanged.',
     inputSchema: { type: 'object', required: ['url', 'sha256'], properties: {
       url: { type: 'string', description: 'https URL of the pack JSON' },
       sha256: { type: 'string', description: '64-hex expected sha256 of the fetched bytes' },
@@ -21,7 +23,7 @@ const TOOLS = [
     inputSchema: { type: 'object', required: ['names'], properties: {
       names: { type: 'array', items: { type: 'string' } }, version: { type: 'string' }, outPath: { type: 'string' } } } },
   { name: 'list_packs', description: 'List installed packs tracked in the manifest (url, sha256, version, skills, installedAt).', inputSchema: { type: 'object', properties: {} } },
-  { name: 'update_packs', description: 'Re-fetch each tracked pack URL and report up-to-date / update-available. Pass trust:true to apply newly-fetched shas.',
+  { name: 'update_packs', description: 'Re-fetch each tracked pack URL and report up-to-date / update-available. Pass trust:true to apply a plain pack. Sealed packs are not applied here; use unseal_pack with the new sha256.',
     inputSchema: { type: 'object', properties: { trust: { type: 'boolean' }, overwrite: { type: 'boolean' } } } },
 ];
 
@@ -44,7 +46,7 @@ async function handle(msg) {
   const reply = (result) => ({ jsonrpc: '2.0', id, result });
   const fail = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
   try {
-    if (method === 'initialize') return reply({ protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'packsmith', version: '0.1.0' } });
+    if (method === 'initialize') return reply({ protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'packsmith', version: pkg.version } });
     if (method === 'notifications/initialized') return null;
     if (method === 'ping') return reply({});
     if (method === 'tools/list') return reply({ tools: TOOLS });

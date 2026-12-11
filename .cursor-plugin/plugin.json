@@ -1,7 +1,7 @@
 {
   "name": "packsmith",
   "displayName": "Packsmith",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Install and manage skill packs for Grok Bots. Fetches a hash-pinned pack JSON (or an encrypted blob) and writes each skill into the workflows dir, bypassing the template size cap. Never executes pack content.",
   "author": {
     "name": "Jon Bailey",
