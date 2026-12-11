@@ -48,7 +48,7 @@ test('live: demo.enc fetch + sha matches pinned, wrong passphrase rejected', asy
   tmpRoot(); const c = freshCore();
   const blob = await c.fetchBlob(DEMO_ENC);
   assert.equal(sha(blob), DEMO_SHA, 'pinned sha matches live blob');
-  // passphrase is intentionally not stored anywhere (burn-core-rules), so we can only assert a wrong one is rejected.
+  // The passphrase is not stored in this repo, so this only checks that a wrong one is rejected.
   await assert.rejects(() => c.unsealPack({ url: DEMO_ENC, sha256: DEMO_SHA, passphrase: 'definitely-wrong', overwrite: true }), /decrypt failed/);
 });
 

@@ -1,8 +1,15 @@
 {
   "name": "packsmith",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Install and manage skill packs for Grok Bots (zero-dependency stdio MCP server).",
   "private": true,
+  "license": "MIT",
+  "author": "Jon Bailey",
+  "homepage": "https://bots.jonbailey.xyz",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Pitchfork-and-Torch/packsmith.git"
+  },
   "type": "commonjs",
   "engines": { "node": ">=18" },
   "bin": { "packsmith-server": "src/server.js" },

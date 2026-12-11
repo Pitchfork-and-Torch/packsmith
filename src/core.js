@@ -99,17 +99,38 @@ function upsertManifest(entry) {
   writeManifest(list);
 }
 function writeSkills(skills, { overwrite }) {
-  const results = [];
+  // If overwrite is false and any existing file differs, write nothing.
+  // A partial write would let the manifest claim bytes that are not on disk.
+  const planned = [];
+  let stale = false;
   for (const [slug, text] of Object.entries(skills)) {
-    const dir = path.join(root(), slug);
-    const file = path.join(dir, 'SKILL.md');
+    const file = path.join(root(), slug, 'SKILL.md');
     const exists = fs.existsSync(file);
-    if (exists && !overwrite) { results.push({ slug, status: 'skipped', reason: 'exists (overwrite=false)' }); continue; }
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(file, text);
-    results.push({ slug, status: exists ? 'updated' : 'installed', bytes: Buffer.byteLength(text) });
+    if (exists && !overwrite) {
+      const same = fs.readFileSync(file, 'utf8') === text;
+      if (!same) stale = true;
+      planned.push({ slug, text, exists, skip: true, same });
+    } else {
+      planned.push({ slug, text, exists, skip: false });
+    }
   }
-  return results;
+  if (stale) {
+    return {
+      stale: true,
+      results: planned.map((p) => (p.skip
+        ? { slug: p.slug, status: 'skipped', reason: p.same ? 'exists (overwrite=false)' : 'exists and differs (overwrite=false)' }
+        : { slug: p.slug, status: 'skipped', reason: 'not applied (overwrite=false and another skill differs)' })),
+    };
+  }
+  const results = [];
+  for (const p of planned) {
+    if (p.skip) { results.push({ slug: p.slug, status: 'skipped', reason: 'exists (overwrite=false)' }); continue; }
+    const dir = path.join(root(), p.slug);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), p.text);
+    results.push({ slug: p.slug, status: p.exists ? 'updated' : 'installed', bytes: Buffer.byteLength(p.text) });
+  }
+  return { stale: false, results };
 }
 
 async function installPack({ url, sha256: expected, overwrite = false }) {
@@ -117,9 +138,10 @@ async function installPack({ url, sha256: expected, overwrite = false }) {
   const got = verifySha(buf, expected);
   let parsed; try { parsed = JSON.parse(buf.toString('utf8')); } catch { throw new Error('pack is not valid JSON'); }
   const { version, skills } = normalizePack(parsed);
-  const results = writeSkills(skills, { overwrite });
+  const { results, stale } = writeSkills(skills, { overwrite });
+  if (stale) return { url, sha256: got, version, results, manifest: 'unchanged' };
   upsertManifest({ url, sha256: got, version, skills: Object.keys(skills), installedAt: new Date().toISOString() });
-  return { url, sha256: got, version, results };
+  return { url, sha256: got, version, results, manifest: 'updated' };
 }
 
 function collectSkills(names) {
@@ -127,6 +149,7 @@ function collectSkills(names) {
   for (const n of names) {
     const slug = assertSlug(n);
     const file = path.join(root(), slug, 'SKILL.md');
+    if (!fs.existsSync(file)) throw new Error(`skill not installed: ${slug}`);
     const text = fs.readFileSync(file, 'utf8');
     validateSkill(slug, text);
     skills[slug] = text;
@@ -135,6 +158,7 @@ function collectSkills(names) {
 }
 
 function buildPack({ names, version, outPath }) {
+  if (!Array.isArray(names) || names.length === 0) throw new Error('names must list at least one skill');
   const skills = collectSkills(names);
   const pack = version != null ? { version: String(version), skills } : { skills };
   const json = JSON.stringify(pack, null, 1);
@@ -144,7 +168,7 @@ function buildPack({ names, version, outPath }) {
 }
 
 function sealPack({ names, skillsDir, passphrase, outPath }) {
-  if (!passphrase) throw new Error('passphrase required (pass via env/stdin, not argv)');
+  if (!passphrase) throw new Error('passphrase required (set PACKSMITH_PASSPHRASE or pass passphrase)');
   let skills;
   if (skillsDir) {
     skills = {};
@@ -155,8 +179,10 @@ function sealPack({ names, skillsDir, passphrase, outPath }) {
       const text = fs.readFileSync(file, 'utf8'); validateSkill(slug, text); skills[slug] = text;
     }
     if (!Object.keys(skills).length) throw new Error('no SKILL.md found under skillsDir');
+  } else if (!Array.isArray(names) || names.length === 0) {
+    throw new Error('names or skillsDir is required');
   } else {
-    skills = collectSkills(names || []);
+    skills = collectSkills(names);
   }
   const plain = Buffer.from(JSON.stringify({ skills }));
   const blob = opensslEncrypt(plain, passphrase);
@@ -165,15 +191,16 @@ function sealPack({ names, skillsDir, passphrase, outPath }) {
 }
 
 async function unsealPack({ url, sha256: expected, passphrase, overwrite = false }) {
-  if (!passphrase) throw new Error('passphrase required (pass via env/stdin, not argv)');
+  if (!passphrase) throw new Error('passphrase required (set PACKSMITH_PASSPHRASE or pass passphrase)');
   const blob = await fetchBlob(url);
   const got = verifySha(blob, expected);
   const plain = opensslDecrypt(blob, passphrase);
   let parsed; try { parsed = JSON.parse(plain.toString('utf8')); } catch { throw new Error('decrypted content is not valid JSON'); }
   const { version, skills } = normalizePack(parsed);
-  const results = writeSkills(skills, { overwrite });
+  const { results, stale } = writeSkills(skills, { overwrite });
+  if (stale) return { url, sha256: got, version, results, manifest: 'unchanged' };
   upsertManifest({ url, sha256: got, version, skills: Object.keys(skills), installedAt: new Date().toISOString(), sealed: true });
-  return { url, sha256: got, version, results };
+  return { url, sha256: got, version, results, manifest: 'updated' };
 }
 
 function listPacks() { return readManifest(); }
@@ -187,8 +214,10 @@ async function updatePacks({ trust = false, overwrite = true } = {}) {
       const buf = await fetchBlob(e.url);
       const got = sha256(buf);
       if (got === e.sha256) { out.push({ url: e.url, status: 'up-to-date', sha256: got }); continue; }
+      if (e.sealed) { out.push({ url: e.url, status: 'update-available', oldSha: e.sha256, newSha: got, note: 'sealed pack: re-run unseal_pack with the new sha256 and passphrase' }); continue; }
       if (!trust) { out.push({ url: e.url, status: 'update-available', oldSha: e.sha256, newSha: got, note: 'pass trust:true (or install_pack with the new sha256) to apply' }); continue; }
       const r = await installPack({ url: e.url, sha256: got, overwrite });
+      if (r.manifest === 'unchanged') { out.push({ url: e.url, status: 'update-available', oldSha: e.sha256, newSha: got, note: 'files differ and overwrite is false', results: r.results }); continue; }
       out.push({ url: e.url, status: 'updated', sha256: got, version: r.version, results: r.results });
     } catch (err) { out.push({ url: e.url, status: 'error', error: String(err.message || err) }); }
   }
